@@ -13,4 +13,6 @@
     <string name="attente_texte">Faites-le entrer dans votre réunion.</string>
     <string name="attente_entrer">Faire entrer</string>
     <string name="attente_refuser">Refuser</string>
+    <string name="notifs_canal">Rappels et messages FORGE 365</string>
+    <string name="notifs_canal_texte">Rappels de la Machine à clients, directs, messages et nouveaux filleuls.</string>
 </resources>

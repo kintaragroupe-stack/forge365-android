@@ -90,6 +90,24 @@ class MainActivity : AppCompatActivity() {
 
     private var finSignalee = false
 
+    /** autorisation des notifications demandée par la page (« Activer les notifications ») : réponse rendue à la page */
+    private val droitNotif = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        repondreNotif()
+        Notifs.planifier(this)
+        Notifs.verifierMaintenant(this)
+    }
+
+    private fun etatNotif(): String = when {
+        Notifs.autorisees(this) -> if (Notifs.voulues(this)) "granted" else "default"
+        Build.VERSION.SDK_INT < 33 -> "denied" // coupées dans les réglages du téléphone
+        Notifs.dejaDemandee(this) && !shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS) -> "denied"
+        else -> "default"
+    }
+
+    private fun repondreNotif() {
+        web.evaluateJavascript("window.f365eAppNotifRep && window.f365eAppNotifRep('${etatNotif()}')", null)
+    }
+
     private fun lancerVisio(json: String) {
         finSignalee = false
         val ok = try { Visio.ouvrir(this, json) } catch (e: Exception) { false }
@@ -159,6 +177,9 @@ class MainActivity : AppCompatActivity() {
             setSupportMultipleWindows(false)
             userAgentString = "$userAgentString $MARQUE_UA"
         }
+        Notifs.memoriserNavigateur(this, web.settings.userAgentString)
+        Notifs.creerCanal(this)
+        Notifs.planifier(this)
         web.setBackgroundColor(Color.parseColor("#0B0B0B"))
         web.addJavascriptInterface(Pont(), "F365App")
         web.webViewClient = ClientWeb()
@@ -201,6 +222,11 @@ class MainActivity : AppCompatActivity() {
         web.saveState(outState)
     }
 
+    override fun onResume() {
+        super.onResume()
+        Notifs.verifierMaintenant(this) // une notification arrivée pendant que l'appli dormait s'affiche tout de suite
+    }
+
     override fun onPause() {
         super.onPause()
         CookieManager.getInstance().flush() // la connexion reste gardée même si l'appli est fermée
@@ -226,7 +252,7 @@ class MainActivity : AppCompatActivity() {
                 val manque = mutableListOf<String>()
                 if (!aLeDroit(Manifest.permission.RECORD_AUDIO)) manque += Manifest.permission.RECORD_AUDIO
                 if (!aLeDroit(Manifest.permission.CAMERA)) manque += Manifest.permission.CAMERA
-                if (Build.VERSION.SDK_INT >= 33 && !aLeDroit(Manifest.permission.POST_NOTIFICATIONS)) manque += Manifest.permission.POST_NOTIFICATIONS
+                if (Build.VERSION.SDK_INT >= 33 && !aLeDroit(Manifest.permission.POST_NOTIFICATIONS)) { manque += Manifest.permission.POST_NOTIFICATIONS; Notifs.marquerDemandee(this@MainActivity) }
                 if (manque.isEmpty()) {
                     lancerVisio(json)
                 } else {
@@ -248,6 +274,47 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun version(): String = BuildConfig.VERSION_NAME
+
+        /* ---- Notifications de l'appli (le Web Push n'existe pas dans la WebView) ---- */
+
+        /** « granted », « default » ou « denied », comme Notification.permission dans Chrome */
+        @JavascriptInterface
+        fun notifEtat(): String = etatNotif()
+
+        /** demande l'autorisation ; la réponse arrive dans window.f365eAppNotifRep(etat) */
+        @JavascriptInterface
+        fun activerNotifs() {
+            runOnUiThread {
+                if (!estForge(Uri.parse(web.url ?: ""))) return@runOnUiThread
+                Notifs.couper(this@MainActivity, false)
+                when {
+                    Notifs.autorisees(this@MainActivity) -> { Notifs.planifier(this@MainActivity); repondreNotif() }
+                    Build.VERSION.SDK_INT >= 33 && etatNotif() != "denied" -> { Notifs.marquerDemandee(this@MainActivity); droitNotif.launch(Manifest.permission.POST_NOTIFICATIONS) }
+                    else -> {
+                        // refusées pour de bon : on ouvre les réglages des notifications de l'appli
+                        try {
+                            startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName))
+                        } catch (_: Exception) { }
+                        repondreNotif()
+                    }
+                }
+            }
+        }
+
+        /** « Désactiver sur cet appareil » */
+        @JavascriptInterface
+        fun couperNotifs() {
+            runOnUiThread {
+                if (!estForge(Uri.parse(web.url ?: ""))) return@runOnUiThread
+                Notifs.couper(this@MainActivity, true)
+            }
+        }
+
+        /** relève tout de suite (après « Envoyer une notification de test ») */
+        @JavascriptInterface
+        fun verifierNotifs() {
+            Notifs.verifierMaintenant(this@MainActivity)
+        }
     }
 
     private inner class ClientWeb : WebViewClient() {

@@ -58,6 +58,17 @@ object Visio {
             .setConfigOverride("readOnlyName", true)
             .setConfigOverride("disableInviteFunctions", true)
             .setConfigOverride("disableDeepLinking", true)
+            // aucun son de notification (demande du 05/12/2026) : réactions, entrées et sorties, main levée, messages,
+            // enregistrement… Seules les voix restent. « REACTION_SOUND » couvre tous les sons d'émojis (préfixe).
+            .setConfigOverride("disabledSounds", arrayOf(
+                "ASKED_TO_UNMUTE_SOUND", "E2EE_OFF_SOUND", "E2EE_ON_SOUND", "INCOMING_MSG_SOUND", "KNOCKING_PARTICIPANT_SOUND",
+                "LIVE_STREAMING_OFF_SOUND", "LIVE_STREAMING_ON_SOUND", "NO_AUDIO_SIGNAL_SOUND", "NOISY_AUDIO_INPUT_SOUND",
+                "OUTGOING_CALL_EXPIRED_SOUND", "OUTGOING_CALL_REJECTED_SOUND", "OUTGOING_CALL_RINGING_SOUND", "OUTGOING_CALL_START_SOUND",
+                "PARTICIPANT_JOINED_SOUND", "PARTICIPANT_LEFT_SOUND", "RAISE_HAND_SOUND", "REACTION_SOUND",
+                "RECORDING_OFF_SOUND", "RECORDING_ON_SOUND", "TALK_WHILE_MUTED_SOUND"))
+            .setConfigOverride("disableJoinLeaveSounds", true)
+            .setConfigOverride("disableIncomingMessageSound", true)
+            .setConfigOverride("disableRecordAudioNotification", true)
             // téléphone allégé (surtout pendant un partage de tout l'écran, qui occupe déjà beaucoup le téléphone) :
             // caméra envoyée en 360p, au plus 6 vidéos reçues (les personnes qui parlent), pas de calcul du niveau sonore
             .setConfigOverride("resolution", 360)

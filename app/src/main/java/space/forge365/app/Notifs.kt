@@ -135,7 +135,7 @@ object Notifs {
         val ouvrir = Intent(c, MainActivity::class.java).apply {
             action = Intent.ACTION_VIEW
             data = if (MainActivity.estForge(lien)) lien else Uri.parse(MainActivity.ACCUEIL)
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT // ne ferme pas une visio en cours
         }
         // même étiquette = la nouvelle notification remplace l'ancienne (comme dans Chrome)
         val num = if (etiquette.isNotBlank()) BASE_ID + (etiquette.hashCode() and 0xFFFF) else BASE_ID + 70000 + (id % 20000).toInt()

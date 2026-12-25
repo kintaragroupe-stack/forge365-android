@@ -14,11 +14,15 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.print.PrintAttributes
+import android.print.PrintManager
+import android.provider.MediaStore
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
+import android.webkit.MimeTypeMap
 import android.webkit.PermissionRequest
 import android.webkit.URLUtil
 import android.webkit.ValueCallback
@@ -37,12 +41,14 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.localbroadcastmanager.content.LocalBroadcastManager
 import org.jitsi.meet.sdk.BroadcastEvent
 import org.jitsi.meet.sdk.BroadcastIntentHelper
+import java.io.File
 
 /**
  * FORGE 365 : tout le site dans l'appli (connexion par cookies : le membre se connecte lui-même sur /connexion/).
@@ -64,8 +70,73 @@ class MainActivity : AppCompatActivity() {
     private var pleinEcran: View? = null
 
     private val choixFichier = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
-        fichierRappel?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(r.resultCode, r.data))
+        val prise = photoPrise
+        photoPrise = null
+        val choisis = mutableListOf<Uri>()
+        if (r.resultCode == RESULT_OK) {
+            // plusieurs fichiers choisis d'un coup, ou un seul
+            r.data?.clipData?.let { c -> for (i in 0 until c.itemCount) c.getItemAt(i).uri?.let { choisis += it } }
+            if (choisis.isEmpty()) r.data?.data?.let { choisis += it }
+            // rien de choisi : c'est la photo que l'appareil vient d'enregistrer
+            if (choisis.isEmpty() && prise != null && prise.length() > 0) choisis += adressePhoto(prise)
+        }
+        fichierRappel?.onReceiveValue(if (choisis.isEmpty()) null else choisis.toTypedArray())
         fichierRappel = null
+    }
+
+    /** photo demandée à l'appareil photo du téléphone (missions sur le terrain, pièces, preuves) */
+    private var photoPrise: File? = null
+    private var choixEnAttente: WebChromeClient.FileChooserParams? = null
+
+    private val droitPhoto = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        val p = choixEnAttente
+        choixEnAttente = null
+        if (p != null) ouvrirChoix(p)
+    }
+
+    private fun adressePhoto(f: File): Uri = FileProvider.getUriForFile(this, "$packageName.fichiers", f)
+
+    /** types acceptés par la page (images, .pdf…) ; vide : tous les fichiers */
+    private fun typesVoulus(p: WebChromeClient.FileChooserParams): List<String> {
+        val l = p.acceptTypes.orEmpty().flatMap { it.split(",") }.map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+            .map { if (it.startsWith(".")) MimeTypeMap.getSingleton().getMimeTypeFromExtension(it.drop(1)) ?: "*/*" else it }
+        // contacts et tableaux : chaque téléphone leur donne un type différent, on laisse tout choisir
+        return if (l.any { it == "*/*" || it.startsWith("text/") }) emptyList() else l.distinct()
+    }
+
+    private fun intentPhoto(): Intent? {
+        if (!aLeDroit(Manifest.permission.CAMERA)) return null
+        return try {
+            val dossier = File(cacheDir, "photos").apply { mkdirs() }
+            // les photos déjà envoyées ne restent pas dans le téléphone
+            dossier.listFiles()?.filter { it.lastModified() < System.currentTimeMillis() - 86_400_000L }?.forEach { it.delete() }
+            val f = File.createTempFile("photo-", ".jpg", dossier)
+            photoPrise = f
+            Intent(MediaStore.ACTION_IMAGE_CAPTURE).putExtra(MediaStore.EXTRA_OUTPUT, adressePhoto(f))
+                .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        } catch (e: Exception) { null }
+    }
+
+    private fun ouvrirChoix(p: WebChromeClient.FileChooserParams) {
+        val types = typesVoulus(p)
+        val photo = if (types.any { it.startsWith("image/") }) intentPhoto() else null
+        val fichiers = Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).apply {
+            type = if (types.size == 1) types[0] else "*/*"
+            if (types.size > 1) putExtra(Intent.EXTRA_MIME_TYPES, types.toTypedArray())
+            if (p.mode == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE) putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        }
+        val choix = Intent.createChooser(fichiers, getString(R.string.choisir_fichier))
+        if (photo != null) choix.putExtra(Intent.EXTRA_INITIAL_INTENTS, arrayOf(photo))
+        try {
+            // la page demande une photo prise sur place : l'appareil photo s'ouvre directement
+            choixFichier.launch(if (photo != null && p.isCaptureEnabled) photo else choix)
+        } catch (e: Exception) {
+            try { choixFichier.launch(choix) } catch (e2: Exception) {
+                photoPrise = null
+                fichierRappel?.onReceiveValue(null)
+                fichierRappel = null
+            }
+        }
     }
 
     /** micro / caméra demandés par une page du site (messages vocaux, etc.) */
@@ -275,6 +346,20 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun version(): String = BuildConfig.VERSION_NAME
 
+        /** imprimer la page, ou l'enregistrer en PDF */
+        @JavascriptInterface
+        fun imprimer() {
+            runOnUiThread {
+                if (!estForge(Uri.parse(web.url ?: ""))) return@runOnUiThread
+                val nom = web.title?.ifBlank { null } ?: getString(R.string.app_name)
+                try {
+                    (getSystemService(Context.PRINT_SERVICE) as PrintManager).print(nom, web.createPrintDocumentAdapter(nom), PrintAttributes.Builder().build())
+                } catch (e: Exception) {
+                    Toast.makeText(this@MainActivity, R.string.impression_impossible, Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+
         /* ---- Notifications de l'appli (le Web Push n'existe pas dans la WebView) ---- */
 
         /** « granted », « default » ou « denied », comme Notification.permission dans Chrome */
@@ -328,6 +413,8 @@ class MainActivity : AppCompatActivity() {
 
         override fun onPageFinished(view: WebView, url: String?) {
             horsLigne.visibility = View.GONE
+            // une WebView ne sait pas imprimer : le bouton « Imprimer ou enregistrer en PDF » passe par l'appli
+            if (url != null && estForge(Uri.parse(url))) view.evaluateJavascript("window.print=function(){window.F365App.imprimer()}", null)
         }
 
         override fun onReceivedError(view: WebView, req: WebResourceRequest, err: WebResourceError) {
@@ -353,13 +440,11 @@ class MainActivity : AppCompatActivity() {
         override fun onShowFileChooser(v: WebView, rappel: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
             fichierRappel?.onReceiveValue(null)
             fichierRappel = rappel
-            return try {
-                choixFichier.launch(Intent.createChooser(params.createIntent(), getString(R.string.choisir_fichier)))
-                true
-            } catch (e: Exception) {
-                fichierRappel = null
-                false
-            }
+            if (typesVoulus(params).any { it.startsWith("image/") } && !aLeDroit(Manifest.permission.CAMERA)) {
+                choixEnAttente = params // refus : la galerie reste proposée
+                droitPhoto.launch(Manifest.permission.CAMERA)
+            } else ouvrirChoix(params)
+            return true
         }
 
         override fun onPermissionRequest(request: PermissionRequest) {

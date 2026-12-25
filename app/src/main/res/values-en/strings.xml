@@ -14,5 +14,6 @@
     <string name="attente_entrer">Let in</string>
     <string name="attente_refuser">Decline</string>
     <string name="notifs_canal">FORGE 365 reminders and messages</string>
-    <string name="notifs_canal_texte">Client machine reminders, live sessions, messages and new recruits.</string>
+    <string name="notifs_canal_texte">Assignments, reminders, live sessions, messages and new recruits.</string>
+    <string name="impression_impossible">Printing is not available on this phone.</string>
 </resources>
